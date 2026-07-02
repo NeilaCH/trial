@@ -143,5 +143,104 @@ namespace DigitalTwinCore.Tests
             sim.ReceiveStimulus(new StimulusEvent(SensoryDomain.Auditory, 1f, "extreme"));
             Assert.True(sim.CurrentState.EngagementLevel < engagementAtBaseline);
         }
+
+        [Fact]
+        public void InitialGazeState_IsNeutral()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+
+            Assert.Equal(GazeTarget.None, sim.CurrentState.LastGazeTarget);
+            Assert.Equal(0.5f, sim.CurrentState.EyeContactRatio, 3);
+        }
+
+        [Fact]
+        public void RecordGazeObservation_TracksTargetAndSmoothsEyeContactRatio()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+
+            sim.RecordGazeObservation(GazeTarget.NPC);
+            Assert.Equal(GazeTarget.NPC, sim.CurrentState.LastGazeTarget);
+            Assert.Equal(0.575f, sim.CurrentState.EyeContactRatio, 3); // 0.5 + (1-0.5)*0.15
+
+            sim.RecordGazeObservation(GazeTarget.Floor);
+            Assert.Equal(GazeTarget.Floor, sim.CurrentState.LastGazeTarget);
+            Assert.Equal(0.48875f, sim.CurrentState.EyeContactRatio, 3); // 0.575 + (0-0.575)*0.15
+        }
+
+        [Fact]
+        public void RecordGazeObservation_DoesNotAffectArousal()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+            float arousalBefore = sim.CurrentState.Arousal;
+
+            sim.RecordGazeObservation(GazeTarget.Floor);
+
+            Assert.Equal(arousalBefore, sim.CurrentState.Arousal, 5);
+        }
+
+        [Fact]
+        public void Emotion_Overwhelmed_WhenOverloadedOrShutdown()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+
+            sim.ReceiveStimulus(new StimulusEvent(SensoryDomain.Auditory, 0.6f, "loud noise"));
+
+            Assert.Equal(BehavioralState.Overloaded, sim.CurrentState.PredictedBehavior);
+            Assert.Equal(EmotionLabel.Overwhelmed, sim.CurrentState.Emotion);
+        }
+
+        [Fact]
+        public void Emotion_Anxious_WhenArousalInAnxiousBandRegardlessOfEngagement()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+
+            // baseline 0.2 + 0.6 * 1.0 * 0.5 = 0.5 -> Anxious band (>= 0.45, < 0.7)
+            sim.ReceiveStimulus(new StimulusEvent(SensoryDomain.Social, 0.6f, "crowd"));
+
+            Assert.Equal(BehavioralState.Anxious, sim.CurrentState.PredictedBehavior);
+            Assert.Equal(EmotionLabel.Anxious, sim.CurrentState.Emotion);
+        }
+
+        [Fact]
+        public void Emotion_ExcitedOrCurious_WhenEngagedAndNotOverAroused()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+
+            // Baseline arousal 0.2, optimal engagement arousal 0.35 -> engagement 0.7, Regulated -> Curious.
+            Assert.Equal(EmotionLabel.Curious, sim.CurrentState.Emotion);
+
+            // baseline 0.2 + 0.3 * 1.0 * 0.5 = 0.35 (== optimal engagement arousal, Alert band) -> Excited.
+            sim.ReceiveStimulus(new StimulusEvent(SensoryDomain.Social, 0.3f, "friendly greeting"));
+            Assert.Equal(BehavioralState.Alert, sim.CurrentState.PredictedBehavior);
+            Assert.Equal(EmotionLabel.Excited, sim.CurrentState.Emotion);
+        }
+
+        [Fact]
+        public void Emotion_Withdrawn_WhenArousalFarBelowOptimalEngagement()
+        {
+            var sim = new DigitalTwinSimulator(MakeProfile());
+
+            // 0.2 baseline - 0.25 default coping relief, clamped to 0 -> far from 0.35 optimal -> low engagement.
+            sim.ApplyCopingStrategy();
+
+            Assert.Equal(0f, sim.CurrentState.Arousal, 3);
+            Assert.Equal(BehavioralState.Regulated, sim.CurrentState.PredictedBehavior);
+            Assert.Equal(EmotionLabel.Withdrawn, sim.CurrentState.Emotion);
+        }
+
+        [Fact]
+        public void Emotion_Calm_WhenModeratelyEngagedAndRegulated()
+        {
+            var profile = MakeProfile();
+            profile.CopingReliefAmount = 0.1f;
+            var sim = new DigitalTwinSimulator(profile);
+
+            // 0.2 baseline - 0.1 relief = 0.1 arousal; distance from optimal (0.35) is 0.25 -> engagement 0.5.
+            sim.ApplyCopingStrategy();
+
+            Assert.Equal(0.1f, sim.CurrentState.Arousal, 3);
+            Assert.Equal(BehavioralState.Regulated, sim.CurrentState.PredictedBehavior);
+            Assert.Equal(EmotionLabel.Calm, sim.CurrentState.Emotion);
+        }
     }
 }

@@ -27,6 +27,14 @@ namespace DigitalTwin.Runtime
 
         public TwinState CurrentState => _simulator.CurrentState;
 
+        /// <summary>Assigns the profile programmatically (e.g. from an editor/scene-building
+        /// script). Must be called before Awake runs - i.e. in edit mode, or in Start/Awake
+        /// of a script that executes earlier - since the simulator is constructed in Awake.</summary>
+        public void SetProfile(ASDProfile newProfile)
+        {
+            profile = newProfile;
+        }
+
         private void Awake()
         {
             if (profile == null)
@@ -57,6 +65,13 @@ namespace DigitalTwin.Runtime
         public void ApplyCopingStrategy()
         {
             _simulator.ApplyCopingStrategy();
+            onStateUpdated?.Invoke(_simulator.CurrentState);
+        }
+
+        /// <summary>Call from a GazeTracker with the currently fixated target (real or simulated ray).</summary>
+        public void RecordGazeObservation(GazeTarget target)
+        {
+            _simulator.RecordGazeObservation(target);
             onStateUpdated?.Invoke(_simulator.CurrentState);
         }
     }

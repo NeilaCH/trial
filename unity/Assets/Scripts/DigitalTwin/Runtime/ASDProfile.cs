@@ -37,6 +37,10 @@ namespace DigitalTwin.Runtime
         [Range(0f, 1f)] public float optimalEngagementArousal = 0.35f;
         public float engagementFalloff = 0.5f;
 
+        [Header("Gaze")]
+        [Tooltip("Smoothing for the rolling eye-contact ratio; higher reacts faster to new gaze samples.")]
+        [Range(0f, 1f)] public float gazeSmoothing = 0.15f;
+
         [Header("Clinical Notes")]
         public List<string> knownTriggers = new List<string>();
         public List<string> preferredCopingStrategies = new List<string>();
@@ -58,6 +62,7 @@ namespace DigitalTwin.Runtime
                 AnxiousMargin = anxiousMargin,
                 OptimalEngagementArousal = optimalEngagementArousal,
                 EngagementFalloff = engagementFalloff,
+                GazeSmoothing = gazeSmoothing,
                 KnownTriggers = new List<string>(knownTriggers),
                 PreferredCopingStrategies = new List<string>(preferredCopingStrategies),
             };

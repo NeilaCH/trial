@@ -57,6 +57,10 @@ namespace DigitalTwin.Core
         /// <summary>How quickly engagement falls off as arousal moves away from the optimum.</summary>
         public float EngagementFalloff = 0.5f;
 
+        /// <summary>Smoothing factor (0-1) for the rolling eye-contact ratio; higher reacts faster
+        /// to new gaze samples, lower is steadier against momentary glances.</summary>
+        public float GazeSmoothing = 0.15f;
+
         public List<string> KnownTriggers = new List<string>();
         public List<string> PreferredCopingStrategies = new List<string>();
 

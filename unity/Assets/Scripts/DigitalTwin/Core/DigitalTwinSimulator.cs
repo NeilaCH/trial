@@ -5,8 +5,10 @@ namespace DigitalTwin.Core
     /// <summary>
     /// Runs the behavioral simulation for one child's digital twin: accumulates arousal
     /// from incoming stimuli (weighted by the child's sensory profile), decays it toward
-    /// baseline over time, and classifies the resulting behavioral state. Has no
-    /// dependency on UnityEngine so it can be unit tested and reused outside the editor.
+    /// baseline over time, and classifies the resulting behavioral and emotional state.
+    /// Also tracks gaze observations (from a real or simulated eye-tracking ray) as a
+    /// separate, non-arousal-affecting channel. Has no dependency on UnityEngine so it
+    /// can be unit tested and reused outside the editor.
     /// </summary>
     public class DigitalTwinSimulator
     {
@@ -27,7 +29,11 @@ namespace DigitalTwin.Core
                 Arousal = profile.BaselineArousal,
                 EngagementLevel = ComputeEngagement(profile.BaselineArousal),
                 PredictedBehavior = Classify(profile.BaselineArousal),
+                Emotion = ClassifyEmotion(Classify(profile.BaselineArousal), ComputeEngagement(profile.BaselineArousal)),
                 LastStimulusDomain = null,
+                LastGazeTarget = GazeTarget.None,
+                // Neutral prior: no gaze observed yet, so neither "avoidant" nor "engaged" is assumed.
+                EyeContactRatio = 0.5f,
             };
         }
 
@@ -40,7 +46,7 @@ namespace DigitalTwin.Core
             float decayFactor = Math.Min(1f, Profile.RecoveryRate * dt);
             float arousal = CurrentState.Arousal + (Profile.BaselineArousal - CurrentState.Arousal) * decayFactor;
 
-            SetState(arousal, CurrentState.LastStimulusDomain);
+            SetState(arousal, CurrentState.LastStimulusDomain, CurrentState.LastGazeTarget, CurrentState.EyeContactRatio);
         }
 
         /// <summary>Applies an incoming stimulus, raising arousal in proportion to the
@@ -51,29 +57,45 @@ namespace DigitalTwin.Core
             float delta = stimulus.Intensity * weight * Profile.StimulusGain;
             float arousal = Clamp01(CurrentState.Arousal + delta);
 
-            SetState(arousal, stimulus.Domain);
+            SetState(arousal, stimulus.Domain, CurrentState.LastGazeTarget, CurrentState.EyeContactRatio);
         }
 
         /// <summary>Applies a calming/coping strategy, reducing arousal by the profile's configured relief amount.</summary>
         public void ApplyCopingStrategy()
         {
             float arousal = Clamp01(CurrentState.Arousal - Profile.CopingReliefAmount);
-            SetState(arousal, CurrentState.LastStimulusDomain);
+            SetState(arousal, CurrentState.LastStimulusDomain, CurrentState.LastGazeTarget, CurrentState.EyeContactRatio);
         }
 
-        private void SetState(float arousal, SensoryDomain? lastDomain)
+        /// <summary>Records a gaze sample (from a real eye-tracking ray or a simulated
+        /// head-forward raycast). Updates the rolling eye-contact ratio but does not itself
+        /// change arousal - gaze here is treated as an observed behavior, not a stimulus.</summary>
+        public void RecordGazeObservation(GazeTarget target)
+        {
+            bool isEyeContact = target == GazeTarget.NPC || target == GazeTarget.CashierFace;
+            float sample = isEyeContact ? 1f : 0f;
+            float ratio = CurrentState.EyeContactRatio + (sample - CurrentState.EyeContactRatio) * Profile.GazeSmoothing;
+
+            SetState(CurrentState.Arousal, CurrentState.LastStimulusDomain, target, Clamp01(ratio));
+        }
+
+        private void SetState(float arousal, SensoryDomain? lastDomain, GazeTarget gazeTarget, float eyeContactRatio)
         {
             arousal = Clamp01(arousal);
             var previousBehavior = CurrentState.PredictedBehavior;
             var behavior = Classify(arousal);
+            var engagement = ComputeEngagement(arousal);
 
             CurrentState = new TwinState
             {
                 TimeSeconds = _elapsed,
                 Arousal = arousal,
-                EngagementLevel = ComputeEngagement(arousal),
+                EngagementLevel = engagement,
                 PredictedBehavior = behavior,
+                Emotion = ClassifyEmotion(behavior, engagement),
                 LastStimulusDomain = lastDomain,
+                LastGazeTarget = gazeTarget,
+                EyeContactRatio = eyeContactRatio,
             };
 
             if (behavior != previousBehavior)
@@ -89,6 +111,24 @@ namespace DigitalTwin.Core
             if (arousal >= Profile.BaselineArousal + Profile.AnxiousMargin) return BehavioralState.Anxious;
             if (arousal >= Profile.BaselineArousal + Profile.AlertMargin) return BehavioralState.Alert;
             return BehavioralState.Regulated;
+        }
+
+        /// <summary>Combines the regulatory behavior classification with engagement to place
+        /// the state on a simplified arousal/engagement affect plane.</summary>
+        private EmotionLabel ClassifyEmotion(BehavioralState behavior, float engagement)
+        {
+            switch (behavior)
+            {
+                case BehavioralState.Shutdown:
+                case BehavioralState.Overloaded:
+                    return EmotionLabel.Overwhelmed;
+                case BehavioralState.Anxious:
+                    return EmotionLabel.Anxious;
+                default:
+                    if (engagement >= 0.6f) return behavior == BehavioralState.Alert ? EmotionLabel.Excited : EmotionLabel.Curious;
+                    if (engagement <= 0.3f) return EmotionLabel.Withdrawn;
+                    return EmotionLabel.Calm;
+            }
         }
 
         private float ComputeEngagement(float arousal)
